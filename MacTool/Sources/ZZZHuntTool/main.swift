@@ -1,28 +1,30 @@
 import SwiftUI
 import AppKit
 
-// MARK: - 通信协议（探针 v8 与本工具共用；命令行脚本亦走这三个文件）
+// MARK: - 通信协议（探针 v9 与本工具共用；命令行脚本亦走这三个文件）
 enum Proto {
     static let statePath = "/tmp/zzz_hunt_state"   // 探针写：候选表 + 状态
     static let cmdPath   = "/tmp/zzz_hunt_cmd"     // 工具/CLI 写：命令
     static let gatePath  = "/tmp/zzz_hunt_skip"    // 工具/CLI 写：skip 总门控（首字节 1 启用）
 }
 
-// MARK: - 候选条目（v0.3：带 indexBuffer hash / 字节长度）
+// MARK: - 候选条目（v0.5：v9 探针带顶点数；len 仅导出保留）
 struct Candidate: Identifiable, Equatable {
-    let index: Int          // 冻结列表编号
+    let index: Int          // 冻结列表编号（行号，不参与排序）
     let count: UInt64       // indexCount（资源拓扑指纹）
     let hits: Int           // 最近 2 秒命中次数
     let ibHash: String      // FNV-1a first-window，16-hex
     let ibHashLast: String  // FNV-1a last-window
-    let ibLen: UInt64       // indexBuffer 字节长度
+    let ibLen: UInt64       // indexBuffer 字节长度（表格不展示，导出保留）
+    let vcount: UInt64      // v9：顶点数 = max index + 1
     var id: Int { index }
 }
 
-// MARK: - 排序字段（表头点击切换升 / 降序）
+// MARK: - 排序字段（表头点击切换升 / 降序；idx 行号不参与）
 enum SortKey {
-    case idx     // 冻结编号
     case count   // indexCount
+    case hits    // 命中次数
+    case vcount  // 顶点数
 }
 
 // MARK: - 列宽（表头与数据行共用，保证对齐）
@@ -30,8 +32,9 @@ enum Grid {
     static let check: CGFloat = 16
     static let idx: CGFloat = 36
     static let label: CGFloat = 96
-    static let hits: CGFloat = 52
-    static let len: CGFloat = 84
+    static let count: CGFloat = 96
+    static let hits: CGFloat = 56
+    static let vcount: CGFloat = 68
     static let gap: CGFloat = 6
 }
 
@@ -42,6 +45,7 @@ struct ExportItem: Codable {
     let ibHashFirst: String
     let ibHashLast: String
     let ibLen: UInt64
+    let vcount: UInt64
     let label: String
 }
 struct ExportDoc: Codable {
@@ -60,7 +64,7 @@ final class HuntModel: ObservableObject {
     @Published var status = "等待探针状态"
     @Published var connected = false
 
-    // 意见3：手填分类/记录，默认"未分类"，持久化到 Application Support
+    // 手填标签，默认"未备注"，持久化到 Application Support
     @Published var labels: [UInt64: String] = [:]
     private var labelsURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -76,15 +80,16 @@ final class HuntModel: ObservableObject {
     @Published var selecting = false
     @Published var checked: Set<Int> = []
 
-    // 本轮意见2：表头排序，默认 idx 升序
-    @Published var sortKey: SortKey = .idx
-    @Published var sortAsc = true
+    // 排序：默认 hits 降序（意见3）。行号列不参与排序。
+    @Published var sortKey: SortKey = .hits
+    @Published var sortAsc = false
 
     var sortedCandidates: [Candidate] {
         candidates.sorted { a, b in
             switch sortKey {
-            case .idx:   return sortAsc ? a.index < b.index : a.index > b.index
-            case .count: return sortAsc ? a.count < b.count : a.count > b.count
+            case .count:  return sortAsc ? a.count < b.count : a.count > b.count
+            case .hits:   return sortAsc ? a.hits < b.hits : a.hits > b.hits
+            case .vcount: return sortAsc ? a.vcount < b.vcount : a.vcount > b.vcount
             }
         }
     }
@@ -114,7 +119,7 @@ final class HuntModel: ObservableObject {
     }
     func label(for c: UInt64) -> String {
         let t = labels[c]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return t.isEmpty ? "未分类" : t
+        return t.isEmpty ? "未备注" : t
     }
     func setLabel(_ text: String, for c: UInt64) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -123,10 +128,26 @@ final class HuntModel: ObservableObject {
     }
 
     // MARK: 状态刷新
+    // 意见5：按状态文件修改时间判活——探针每秒重写；超过 5 秒未更新即视为未连接，
+    // 解决游戏关闭后残留文件仍显示"已连接"的误判。
+    private func stateAgeSeconds() -> TimeInterval? {
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: Proto.statePath),
+              let mod = attrs[.modificationDate] as? Date else { return nil }
+        return Date().timeIntervalSince(mod)
+    }
+
     func refresh() {
         guard let text = try? String(contentsOfFile: Proto.statePath, encoding: .utf8) else {
             connected = false
-            status = "未检测到 v8 探针（状态文件不存在）"
+            status = "未检测到 v9 探针（状态文件不存在）"
+            return
+        }
+        let age = stateAgeSeconds() ?? .infinity
+        guard age <= 5 else {
+            connected = false
+            status = "探针已离线（状态文件 \(Int(age))s 未更新）"
+            candidates = []
             return
         }
         connected = true
@@ -145,12 +166,13 @@ final class HuntModel: ObservableObject {
             case "CAND":
                 guard p.count >= 4, let idx = Int(p[1]), let cnt = UInt64(p[2]),
                       let hits = Int(p[3]) else { continue }
-                // v8 扩展字段（向后兼容旧 4 字段格式）
+                // v9 扩展字段（向后兼容旧 4 字段格式）
                 let hf = p.count >= 5 ? String(p[4]) : "—"
                 let hl = p.count >= 6 ? String(p[5]) : "—"
                 let ln = p.count >= 7 ? (UInt64(p[6]) ?? 0) : 0
+                let vc = p.count >= 8 ? (UInt64(p[7]) ?? 0) : 0
                 cs.append(Candidate(index: idx, count: cnt, hits: hits,
-                                    ibHash: hf, ibHashLast: hl, ibLen: ln))
+                                    ibHash: hf, ibHashLast: hl, ibLen: ln, vcount: vc))
             default: break
             }
         }
@@ -212,10 +234,10 @@ final class HuntModel: ObservableObject {
         let items = chosen.map {
             ExportItem(indexCount: $0.count, hits: $0.hits,
                        ibHashFirst: $0.ibHash, ibHashLast: $0.ibHashLast,
-                       ibLen: $0.ibLen, label: label(for: $0.count))
+                       ibLen: $0.ibLen, vcount: $0.vcount, label: label(for: $0.count))
         }
         let fmt = DateFormatter(); fmt.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        let doc = ExportDoc(exportedAt: fmt.string(from: Date()), probe: "v8", items: items)
+        let doc = ExportDoc(exportedAt: fmt.string(from: Date()), probe: "v9", items: items)
         guard let data = try? JSONEncoder.prettyPrinted.encode(doc) else { return }
 
         let panel = NSSavePanel()
@@ -313,7 +335,7 @@ struct MainView: View {
     }
 }
 
-// MARK: - 表头（本轮意见2；列宽与 CandidateRow 对齐）
+// MARK: - 表头（列名居中；行号列不排序；count/hits/顶点可排序）
 struct HeaderRow: View {
     @EnvironmentObject var model: HuntModel
 
@@ -325,36 +347,40 @@ struct HeaderRow: View {
     var body: some View {
         HStack(spacing: Grid.gap) {
             if model.selecting { Spacer().frame(width: Grid.check) }
-            Button { model.tapSort(.idx) } label: {
-                Text("idx\(indicator(.idx))")
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(model.sortKey == .idx ? .accentColor : .secondary)
-            }
-            .buttonStyle(.plain)
-            .frame(width: Grid.idx, alignment: .trailing)
-            Text("分类")
+            Text("行号")
                 .font(.caption2).foregroundColor(.secondary)
-                .frame(width: Grid.label, alignment: .leading)
+                .frame(width: Grid.idx, alignment: .center)
+            Text("标签")
+                .font(.caption2).foregroundColor(.secondary)
+                .frame(width: Grid.label, alignment: .center)
             Button { model.tapSort(.count) } label: {
                 Text("indexCount\(indicator(.count))")
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundColor(model.sortKey == .count ? .accentColor : .secondary)
             }
             .buttonStyle(.plain)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text("hits")
-                .font(.caption2).foregroundColor(.secondary)
-                .frame(width: Grid.hits, alignment: .trailing)
-            Text("len")
-                .font(.caption2).foregroundColor(.secondary)
-                .frame(width: Grid.len, alignment: .trailing)
+            .frame(width: Grid.count, alignment: .center)
+            Button { model.tapSort(.hits) } label: {
+                Text("hits\(indicator(.hits))")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundColor(model.sortKey == .hits ? .accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            .frame(width: Grid.hits, alignment: .center)
+            Button { model.tapSort(.vcount) } label: {
+                Text("顶点\(indicator(.vcount))")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundColor(model.sortKey == .vcount ? .accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            .frame(width: Grid.vcount, alignment: .center)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-// MARK: - 单行（意见2 固定列宽；意见5 行高 36；意见6 乐观点击）
-// 本轮意见1：加宽 idx / indexCount，行宽撑满与 Divider 齐平；去掉行内 "idx " 前缀
+// MARK: - 单行（固定列宽；行高 36；乐观点击）
+// v0.5：行号 / 标签 / indexCount / hits / 顶点；len 不在表格展示（导出保留）
 struct CandidateRow: View {
     @EnvironmentObject var model: HuntModel
     let c: Candidate
@@ -371,9 +397,9 @@ struct CandidateRow: View {
                     }
             }
             Text("\(c.index)")
-                .frame(width: Grid.idx, alignment: .trailing)
+                .frame(width: Grid.idx, alignment: .center)
                 .font(.system(.caption2, design: .monospaced))
-            TextField("未分类", text: Binding(
+            TextField("未备注", text: Binding(
                 get: { model.labels[c.count] ?? "" },
                 set: { model.setLabel($0, for: c.count) }
             ))
@@ -381,21 +407,21 @@ struct CandidateRow: View {
             .frame(width: Grid.label)
             .font(.caption)
             Text("\(c.count)")
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: Grid.count, alignment: .center)
                 .font(.system(.caption2, design: .monospaced))
                 .lineLimit(1)
                 .foregroundColor(.secondary)
             Text("\(c.hits)")
-                .frame(width: Grid.hits, alignment: .trailing)
+                .frame(width: Grid.hits, alignment: .center)
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundColor(.secondary)
-            Text(c.ibLen > 0 ? "\(c.ibLen)" : "—")
-                .frame(width: Grid.len, alignment: .trailing)
+            Text(c.vcount > 0 ? "\(c.vcount)" : "—")
+                .frame(width: Grid.vcount, alignment: .center)
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundColor(.secondary)
         }
         .frame(height: 36)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { model.clickSelect(c) }
         .background(

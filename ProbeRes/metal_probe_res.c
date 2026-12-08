@@ -50,6 +50,10 @@
 // v8 changes (from v7): bind index buffer content hash + byte length into each
 //   DRAW_IDX candidate. CAND lines now: "CAND n idx hits hash_first hash_last len"
 //   (hash = 16-hex FNV-1a over first/last 4KB of the index buffer at draw time).
+// v9 changes (from v8): add vertex count. scan the index buffer range actually
+//   consumed by the draw ([indexBufferOffset, +indexCount], parsed per MTLIndexType
+//   from a4) once per DRAW_IDX entry, vcount = max index + 1. CAND lines now:
+//   "CAND n idx hits hash_first hash_last len vcount".
 // Log: /tmp/metal_probe_res_v8.log + <dylib_dir>/metal_probe_res_v8.log
 
 #include <time.h>
@@ -153,7 +157,9 @@ typedef struct {
     unsigned long ib_hash;      // v8: FNV-1a first-window hash of bound index buffer
     unsigned long ib_hash_last; // v8: FNV-1a last-window hash
     unsigned long ib_len;       // v8: index buffer byte length
+    unsigned long vcount;       // v9: vertex count (max index + 1, parsed by indexType)
     unsigned char used;
+    unsigned char vc_done;      // v9: vcount scanned once flag
 } hent;
 static hent g_ht[4][HSIZE];
 extern volatile long g_now_sec;   // defined in the skip/control section below
@@ -250,11 +256,40 @@ static void record_content(int kind, void *buf) {
     }
 }
 
+// v9: parse index buffer contents to estimate vertex count = max index + 1.
+// Metal MTLIndexType: 0 = UInt16, 1 = UInt32.  We scan at most the number of
+// indices the draw actually consumes (bounded) so this stays cheap; done once
+// per hent (vc_done).  Returns 0 if unusable.
+static unsigned long scan_vcount(void *ibuf, unsigned long index_type,
+                                 unsigned long idx_count, unsigned long ib_offset) {
+    if (!ibuf || !sel_contents || !sel_length) return 0;
+    unsigned long byte_len = (unsigned long)(uintptr_t)p_objc_msgSend((void *)ibuf, sel_length);
+    void *contents = (void *)p_objc_msgSend((void *)ibuf, sel_contents);
+    if (!contents || !byte_len) return 0;
+    unsigned long mx = 0;
+    unsigned long n = idx_count;
+    if (n > 4000000) n = 4000000; // sanity bound
+    if (index_type == 1) { // UInt32: 4 bytes/index
+        unsigned long avail = (byte_len > ib_offset) ? (byte_len - ib_offset) / 4 : 0;
+        if (n > avail) n = avail;
+        const unsigned int *p = (const unsigned int *)((const unsigned char *)contents + ib_offset);
+        for (unsigned long i = 0; i < n; i++) if (p[i] > mx) mx = p[i];
+    } else {              // UInt16: 2 bytes/index (default)
+        unsigned long avail = (byte_len > ib_offset) ? (byte_len - ib_offset) / 2 : 0;
+        if (n > avail) n = avail;
+        const unsigned short *p = (const unsigned short *)((const unsigned char *)contents + ib_offset);
+        for (unsigned long i = 0; i < n; i++) if (p[i] > mx) mx = p[i];
+    }
+    return mx ? mx + 1 : 0;
+}
+
 // v8: associate the index buffer's content hash with the DRAW_IDX entry for
 // this indexCount. Called from the draw hook with (indexCount, indexBuffer).
 // Looks up the chent by pointer (no objc_msgSend, table already populated by
 // record_content), then writes hash/len into the matching g_ht[2] entry.
-static void link_ib_to_draw(unsigned long idx_count, void *ibuf) {
+// v9: also receives indexType from a4 and indexBufferOffset from a6, fills vcount once.
+static void link_ib_to_draw(unsigned long idx_count, void *ibuf,
+                            unsigned long index_type, unsigned long ib_offset) {
     if (!ibuf || !idx_count) return;
     unsigned long hh = hash64((unsigned long)(uintptr_t)ibuf) & (CHSIZE - 1);
     for (unsigned long probe = 0; probe < CHSIZE; probe++) {
@@ -269,6 +304,10 @@ static void link_ib_to_draw(unsigned long idx_count, void *ibuf) {
                 e->ib_hash = c->h_first;
                 e->ib_hash_last = c->h_last;
                 e->ib_len = c->len;
+                if (!e->vc_done) {
+                    e->vcount = scan_vcount(ibuf, index_type, idx_count, ib_offset);
+                    e->vc_done = 1;
+                }
                 return;
             }
         }
@@ -290,6 +329,7 @@ static volatile unsigned long g_hunt_target = 0;  // current selected indexCount
 typedef struct {
     unsigned long idx_count; long hits;
     unsigned long ib_hash; unsigned long ib_hash_last; unsigned long ib_len;
+    unsigned long vcount;   // v9: vertex count
 } cand;
 static cand g_cands[MAXCANDS];
 static int g_ncands = 0;
@@ -313,6 +353,7 @@ static int do_rescan(void) {
             tmp[n].ib_hash = e->ib_hash;
             tmp[n].ib_hash_last = e->ib_hash_last;
             tmp[n].ib_len = e->ib_len;
+            tmp[n].vcount = e->vcount;
             n++;
         }
     }
@@ -381,9 +422,10 @@ static void write_state(void) {
     fprintf(f, "UPDATED %s\n", ts);
     fprintf(f, "CANDCOUNT %d\n", g_ncands);
     for (int i = 0; i < g_ncands; i++)
-        fprintf(f, "CAND %d %lu %ld %016lx %016lx %lu\n", i + 1,
+        fprintf(f, "CAND %d %lu %ld %016lx %016lx %lu %lu\n", i + 1,
                 g_cands[i].idx_count, g_cands[i].hits,
-                g_cands[i].ib_hash, g_cands[i].ib_hash_last, g_cands[i].ib_len);
+                g_cands[i].ib_hash, g_cands[i].ib_hash_last, g_cands[i].ib_len,
+                g_cands[i].vcount);
     fclose(f);
 }
 
@@ -439,7 +481,7 @@ static void *h2_##N(void *s, void *c, unsigned long a2, unsigned long a3, \
                     unsigned long a9, unsigned long a10) { \
     record_size(2, a3); \
     record_content(2, a5); \
-    link_ib_to_draw(a3, a5); \
+    link_ib_to_draw(a3, a5, a4, a6); \
     unsigned long tgt = g_hunt_target; \
     if (g_skip_enabled && tgt && a3 == tgt) { \
         __sync_fetch_and_add(&g_skip_candidates, 1); \

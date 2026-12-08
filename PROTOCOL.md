@@ -23,14 +23,15 @@ ENABLED 0|1
 SELECTED <indexCount>
 UPDATED <HH:MM:SS>
 CANDCOUNT <n>
-CAND <编号> <indexCount> <最近命中数> <hash_first> <hash_last> <ib_len_bytes>
+CAND <编号> <indexCount> <最近命中数> <hash_first> <hash_last> <ib_len_bytes> <vertex_count>
 CAND ...
 ```
 
 - `ENABLED`：skip 总门控状态（1 = 当前会跳过目标 draw）。
 - `SELECTED`：当前目标的 indexCount；0 = 无目标。
 - `CAND`：冻结候选表，`编号` 从 1 起，`最近命中数` 是 rescan 时的累计 count。
-- **v8 扩展字段**（探针 v8+、GUI v0.3+）：`hash_first` / `hash_last` 是 16 位十六进制 FNV-1a（对 indexBuffer 的前 4KB / 后 4KB 计算），`ib_len_bytes` 是索引 buffer 字节长度。旧版探针只有前 3 字段，GUI 与 CLI 均向后兼容（hash 显示 `—`、len 显示 0）。
+- **v8 扩展字段**（探针 v8+、GUI v0.3+）：`hash_first` / `hash_last` 是 16 位十六进制 FNV-1a（对 indexBuffer 的前 4KB / 后 4KB 计算），`ib_len_bytes` 是索引 buffer 字节长度。
+- **v9 扩展字段**（探针 v9+、GUI v0.5+）：`vertex_count` 是顶点数 = 该 draw 实际消费的索引区间内 `max(index)+1`，按 `indexType`（MTLIndexType 0=UInt16 / 1=UInt32）解析，从 `indexBufferOffset` 起扫描，每个 DRAW_IDX 条目只扫一次。`vertex_count` 与 PC mod 的 `vertex_count` 口径不一定相等（存在未被索引引用的顶点时会偏小）。旧版探针只有前 3～6 字段，GUI 与 CLI 均向后兼容（缺失字段显示 `—` / 0）。
 
 ### hash 的来源与用途
 
@@ -55,6 +56,7 @@ draw hook 在每次绘制时把 `indexBuffer`（`drawIndexedPrimitives:` 第 5 �
 
 ## 已知限制
 
+- 连接判定：GUI 按状态文件修改时间判活，超过 5 秒未更新即显示离线——游戏/探针关闭后残留文件不会再误报「已连接」。
 - indexCount 单点定位：不同资源若 indexCount 相同会撞车（Phase 3 需引入 IB/VB hash 联合定位）。
 - 仅 IB/VB：未 hook shader 状态，无法枚举 VS/PS。
 - 跳过多 draw 合成的部件：阴影/反射/描边各有独立 draw，跳过单个可能无可见变化。
@@ -83,6 +85,7 @@ draw hook 在每次绘制时把 `indexBuffer`（`drawIndexedPrimitives:` 第 5 �
   "ibHashFirst": "a1b2...",
   "ibHashLast": "c3d4...",
   "ibLen": 124632,
+  "vcount": 62316,
   "label": "手填记录"
 }
 ```
