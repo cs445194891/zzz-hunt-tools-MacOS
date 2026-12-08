@@ -6,13 +6,12 @@
 
 ## 部署探针
 
-本工具本身不会注入游戏。需要先从 `ProbeRes/metal_probe_res.c` 编译探针 dylib，并放入 PlayCover 的两个插件目录，再启动游戏。
+本工具本身不会注入游戏。需要先把探针 dylib 放入 PlayCover 的两个插件目录，再启动游戏。推荐使用发布包中已编译好的 dylib，无需安装编译器。
 
 ### 环境要求
 
 - Apple Silicon（M 系列）Mac，macOS 系统
 - 已安装 PlayCover，并通过其安装《绝区零》iOS 客户端
-- 已安装 Xcode Command Line Tools（提供 `clang`）
 
 ### 路径说明
 
@@ -26,27 +25,33 @@ PlayTools 插件目录：
 /Users/<用户名>/Library/Containers/io.playcover.PlayCover/PlayTools/UserPlugins/com.HoYoverse.Nap/
 ```
 
-### 安装步骤
+### 安装步骤（推荐：使用成品发布包）
 
-1. 完整退出游戏与 PlayCover。
-2. 在仓库根目录编译探针：
-
-   ```sh
-   clang -shared -fPIC -O2 -o metal_probe_res_v9.dylib ProbeRes/metal_probe_res.c -framework Foundation
-   ```
-
-3. 备份两个目标目录中已存在的同名文件。
-4. 将 `metal_probe_res_v9.dylib` 复制到上述**两个**目录。
-5. 通过 **PlayCover 图形界面点击游戏图标启动**（不要用命令行直接运行游戏二进制，否则会触发沙箱校验导致闪退）。
-6. 打开本工具。探针写入新状态后，顶部状态行会显示已连接；点击「重新扫描」生成候选表。
+1. 从仓库的 **Releases** 页面下载最新的 `ZZZHuntTool-v*.macOS-arm64.zip`。
+2. 解压。包内包含 `ZZZHuntTool.app`、`metal_probe_res_v9.dylib`，以及三种语言的本说明文档。
+3. 完整退出游戏与 PlayCover。
+4. 备份两个目标目录中已存在的同名文件。
+5. 将 `metal_probe_res_v9.dylib` 复制到上述**两个**目录。
+6. 通过 **PlayCover 图形界面点击游戏图标启动**（不要用命令行直接运行游戏二进制，否则会触发沙箱校验导致闪退）。
+7. 打开解压出的 `ZZZHuntTool.app`。探针写入新状态后，顶部状态行会显示已连接；点击「重新扫描」生成候选表。
 
 表中的索引数是运行时绘制调用的属性，取决于客户端版本与当前场景中的角色。`62316` 一类数值仅作示例，请勿假定在其他版本同样成立。
+
+### 从源码编译探针（可选）
+
+仅当你想修改探针，或没有与你版本匹配的成品 dylib 时才需要。需要 Xcode Command Line Tools（提供 `clang`）。在仓库根目录执行：
+
+```sh
+clang -shared -fPIC -O2 -o metal_probe_res_v9.dylib ProbeRes/metal_probe_res.c -framework Foundation
+```
+
+然后从上面安装步骤的第 3 步继续。
 
 ### 卸载步骤
 
 1. 完整退出游戏与 PlayCover。
 2. 从两个目录删除 `metal_probe_res_v9.dylib`。
-3. 如第 3 步做过备份，用备份恢复原文件。
+3. 如做过备份，用备份恢复原文件。
 4. 重新启动游戏。探针不修改游戏文件，移除 dylib 即回到未安装状态。
 
 ### 注意事项
@@ -58,10 +63,12 @@ PlayTools 插件目录：
 ## 快速开始
 
 1. 按上述步骤部署探针后，从 PlayCover 启动游戏。
-2. 打开 `dist/ZZZHuntTool.app`。探针写入新状态后，顶部状态行会显示已连接。
+2. 打开发布包中的 `ZZZHuntTool.app`。探针写入新状态后，顶部状态行会显示已连接。
 3. 点击「重新扫描」，再点击任意行——角色对应部件会从画面消失；再次点击同一行取消。
 4. 打开「SKIP」按钮可全局启用跳过；关闭时仅控制选中项。
 5. 进入「选择」模式可勾选多行并导出 JSON。
+
+> **提示：** 想抓取特定角色的相关元素时，先打开该角色页面、选中角色，点击左下角的衣撑图标，旋转、缩放、拖动角色到合适的位置后再扫描。否则场景中渲染元素过多，会影响判断。
 
 右上角的地球按钮切换英文、简体中文、繁体中文；旁边的图钉按钮用于窗口置顶，仅本次运行有效。应用名称在所有语言下均为 `ZZZ Hunt Tool`；首次启动默认英文，之后记住选择。「帮助」菜单中并列三个 README 项，分别打开对应语言的文档。
 
@@ -69,7 +76,7 @@ PlayTools 插件目录：
 
 ```
 ProbeRes/metal_probe_res.c   探针源码（v9）
-MacTool/                     SwiftUI 应用（v0.8）
+MacTool/                     SwiftUI 应用（v0.9）
 tools/hunt.sh                命令行客户端
 dist/ZZZHuntTool.app         已签名应用，可直接双击
 PROTOCOL.md                  探针、GUI、CLI 共用的 /tmp 文件协议

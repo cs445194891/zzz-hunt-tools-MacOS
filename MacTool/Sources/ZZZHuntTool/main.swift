@@ -198,8 +198,8 @@ final class HuntModel: ObservableObject {
     @Published var selecting = false
     @Published var checked: Set<Int> = []
 
-    // 默认 hits 降序。行号列不参与排序。
-    @Published var sortKey: SortKey = .hits
+    // 默认 indexCount 降序（大网格在前，便于定位主体）。行号列不参与排序。
+    @Published var sortKey: SortKey = .count
     @Published var sortAsc = false
 
     var sortedCandidates: [Candidate] {
