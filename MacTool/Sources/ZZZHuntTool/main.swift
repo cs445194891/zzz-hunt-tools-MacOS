@@ -93,18 +93,16 @@ final class HuntModel: ObservableObject {
     }
 }
 
-// MARK: - 菜单栏 App
+// MARK: - 普通窗口 App（菜单栏图标在 macOS 27 未渲染，改用标准窗口）
 @main
 struct ZZZHuntToolApp: App {
     @StateObject private var model = HuntModel()
 
     var body: some Scene {
-        MenuBarExtra {
+        WindowGroup {
             MenuContent().environmentObject(model)
-        } label: {
-            Label("ZZZ Hunt", systemImage: model.enabled ? "crosshair.circle" : "crosshair")
         }
-        .menuBarExtraStyle(.window)
+        .windowStyle(.automatic)
     }
 }
 
@@ -128,20 +126,25 @@ struct MenuContent: View {
             if model.candidates.isEmpty {
                 Text("候选表为空 · 先 rescan").foregroundColor(.secondary).font(.caption)
             } else {
-                ForEach(model.candidates) { c in
-                    HStack(spacing: 6) {
-                        Text("\(c.index)").frame(width: 18, alignment: .trailing)
-                        Text(c.label)
-                        Spacer()
-                        Text("idx \(c.count)").foregroundColor(.secondary)
-                        Text("\(c.hits)").foregroundColor(.secondary).frame(width: 40, alignment: .trailing)
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(model.candidates) { c in
+                            HStack(spacing: 6) {
+                                Text("\(c.index)").frame(width: 18, alignment: .trailing)
+                                Text(c.label)
+                                Spacer()
+                                Text("idx \(c.count)").foregroundColor(.secondary)
+                                Text("\(c.hits)").foregroundColor(.secondary).frame(width: 40, alignment: .trailing)
+                            }
+                            .font(.system(.caption, design: .monospaced))
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.send("sel:\(c.index)") }
+                            .background(c.count == model.selected ? Color.accentColor.opacity(0.18) : Color.clear)
+                            .cornerRadius(4)
+                        }
                     }
-                    .font(.system(.caption, design: .monospaced))
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.send("sel:\(c.index)") }
-                    .background(c.count == model.selected ? Color.accentColor.opacity(0.18) : Color.clear)
-                    .cornerRadius(4)
                 }
+                .frame(height: 300)
             }
             Divider()
             Button(action: { model.toggleGate() }) {
@@ -156,6 +159,6 @@ struct MenuContent: View {
                 .font(.caption2).foregroundColor(.secondary)
         }
         .padding(12)
-        .frame(width: 340)
+        .frame(width: 380)
     }
 }
