@@ -228,9 +228,10 @@ final class HuntModel: ObservableObject {
         for (k, v) in labels { dict[String(k)] = v }
         if let data = try? JSONEncoder().encode(dict) { try? data.write(to: labelsURL) }
     }
+    // 仅供导出使用：默认占位固定为旧值「未备注」，不随 UI 语言变化
     func label(for c: UInt64) -> String {
         let t = labels[c]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return t.isEmpty ? l10n.tr(.unlabeled) : t
+        return t.isEmpty ? "未备注" : t
     }
     func setLabel(_ text: String, for c: UInt64) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
