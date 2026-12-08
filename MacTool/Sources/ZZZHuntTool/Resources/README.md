@@ -4,31 +4,72 @@ English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
 
 A macOS companion app for resource hunting in *Zenless Zone Zero* on iOS / PlayCover. It brings the 3DMigoto "skip a draw call and see what disappears" workflow to Metal: a probe running inside the game publishes a candidate list, and this app lets you pick a candidate, toggle skipping, and export its parameters for later use with a PC mod conversion script.
 
-## Status
+## Deploy the probe
 
-| Phase | Scope | Status |
-|---|---|---|
-| 0 | Verify that skipping an ObjC draw method removes a mesh | Passed |
-| 1 | Controlled hunting: candidate pool, frozen snapshot, file control channel | Passed (probe v7–v9) |
-| 2 | macOS companion app (this repository) | v0.7, running |
-| 3 | Minimum buffer-replacement PoC | Not started |
-| 4 | Configurable injection + visual tool | Not started |
+The companion app does not inject into the game by itself. A probe dylib must be compiled from `ProbeRes/metal_probe_res.c` and placed into two PlayCover plugin directories before the game is launched.
+
+### Requirements
+
+- macOS on Apple Silicon (M-series) Mac
+- PlayCover with the iOS client of *Zenless Zone Zero* installed
+- Xcode Command Line Tools (`clang`)
+
+### Path notes
+
+In the paths below, `/Users/<username>/` means the current macOS login user's home directory; `<username>` is a placeholder — replace it with your actual local username. This document records no specific account or machine name.
+
+```text
+App plugin directory:
+/Users/<username>/Library/Containers/io.playcover.PlayCover/Applications/com.HoYoverse.Nap.app/Frameworks/UserPlugins/
+
+PlayTools plugin directory:
+/Users/<username>/Library/Containers/io.playcover.PlayCover/PlayTools/UserPlugins/com.HoYoverse.Nap/
+```
+
+### Install
+
+1. Fully quit the game and PlayCover.
+2. Compile the probe from the repository root:
+
+   ```sh
+   clang -shared -fPIC -O2 -o metal_probe_res_v9.dylib ProbeRes/metal_probe_res.c -framework Foundation
+   ```
+
+3. Back up any existing file with the same name in both target directories.
+4. Copy `metal_probe_res_v9.dylib` into **both** directories above.
+5. Launch the game by **clicking its icon in the PlayCover GUI** (do not run the binary from the command line — that triggers sandbox validation and crashes on startup).
+6. Open the app. The status line turns connected once the probe writes fresh state; click **Rescan** to build the candidate list.
+
+Index counts in the table are runtime draw-call properties and depend on the client version and the character currently on screen. Numbers such as `62316` in examples are version-specific — do not assume they apply to another build.
+
+### Uninstall
+
+1. Fully quit the game and PlayCover.
+2. Delete `metal_probe_res_v9.dylib` from both directories.
+3. Restore any backups from step 3.
+4. Restart the game. The probe does not modify game files, so removing the dylib restores the original behavior.
+
+### Notes
+
+- Keep only one probe version deployed at a time; remove the old one before installing a new one.
+- Other injection modules may coexist as long as file names differ; back up before adding or removing any dylib.
+- The app communicates with the probe only through `/tmp` files. No game-account data is read or written.
 
 ## Quick start
 
-1. Run the game under PlayCover with the resource probe dylib injected.
+1. With the probe deployed, launch the game from PlayCover.
 2. Launch `dist/ZZZHuntTool.app`. The status line turns connected when the probe writes fresh state.
 3. Click **Rescan**, then click a row. The corresponding part of the character disappears on screen; click the same row again to cancel.
 4. Enable the **SKIP** button to apply skipping globally, or leave it off to control selection only.
 5. Use **Select** mode to tag multiple rows and export them as JSON.
 
-The globe button at the top-right switches between English, Simplified Chinese, and Traditional Chinese. The app name stays `ZZZ Hunt Tool` in every language; the first launch uses English and later remembers your choice. The **Help → README** menu item opens this document in the active language.
+The globe button at the top-right switches between English, Simplified Chinese, and Traditional Chinese; the pin button beside it keeps the window on top for this session only. The app name stays `ZZZ Hunt Tool` in every language; the first launch uses English and later remembers your choice. The **Help** menu lists three README entries — one per language — that open that document directly.
 
 ## Directory
 
 ```
 ProbeRes/metal_probe_res.c   Probe source (v9)
-MacTool/                     SwiftUI app (v0.7)
+MacTool/                     SwiftUI app (v0.8)
 tools/hunt.sh                Command-line client
 dist/ZZZHuntTool.app         Signed app, ready to launch
 PROTOCOL.md                  /tmp file protocol shared by probe, GUI, and CLI

@@ -79,6 +79,7 @@ struct L10n {
         case row, label, indexCount, hits, vcount
         case unlabeled
         case skipOn, skipOff
+        case pinOn, pinOff
         case paths
         case exportTitle
     }
@@ -128,6 +129,12 @@ struct L10n {
         .skipOff:      [.en: "SKIP off · click to enable",
                         .zhCN: "SKIP 关闭 · 点击开启",
                         .zhTW: "SKIP 關閉 · 點擊開啟"],
+        .pinOn:        [.en: "Keep window on top · click to disable",
+                        .zhCN: "窗口已置顶 · 点击取消",
+                        .zhTW: "視窗已置頂 · 點擊取消"],
+        .pinOff:       [.en: "Keep window on top",
+                        .zhCN: "窗口置顶",
+                        .zhTW: "視窗置頂"],
         .paths:        [.en: "Cmd → /tmp/zzz_hunt_cmd · State → /tmp/zzz_hunt_state · Gate → /tmp/zzz_hunt_skip",
                         .zhCN: "命令 → /tmp/zzz_hunt_cmd · 状态 → /tmp/zzz_hunt_state · 门控 → /tmp/zzz_hunt_skip",
                         .zhTW: "指令 → /tmp/zzz_hunt_cmd · 狀態 → /tmp/zzz_hunt_state · 門控 → /tmp/zzz_hunt_skip"],
@@ -371,14 +378,8 @@ extension JSONEncoder {
 struct ZZZHuntToolApp: App {
     @StateObject private var model = HuntModel()
 
-    // 按当前语言打开 bundle 内的对应 README（app 名称与菜单项恒定英文）
-    private func openReadme() {
-        let name: String
-        switch model.lang {
-        case .en:   name = "README"
-        case .zhCN: name = "README.zh-CN"
-        case .zhTW: name = "README.zh-TW"
-        }
+    // 打开指定语言的 README；三个菜单项并列，与当前界面语言解耦
+    private func openReadme(_ name: String) {
         let url = Bundle.main.url(forResource: name, withExtension: "md")
             ?? Bundle.main.url(forResource: name, withExtension: "md", subdirectory: "Resources")
         guard let url = url else { return }
@@ -392,7 +393,9 @@ struct ZZZHuntToolApp: App {
         .windowStyle(.automatic)
         .commands {
             CommandGroup(replacing: .help) {
-                Button("README") { openReadme() }
+                Button("README (English)") { openReadme("README") }
+                Button("README (简体中文)") { openReadme("README.zh-CN") }
+                Button("README (繁體中文)") { openReadme("README.zh-TW") }
             }
         }
     }
@@ -400,6 +403,14 @@ struct ZZZHuntToolApp: App {
 
 struct MainView: View {
     @EnvironmentObject var model: HuntModel
+    // 窗口置顶仅本次运行有效，不持久化
+    @State private var pinned = false
+
+    private func togglePin() {
+        pinned.toggle()
+        let win = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible })
+        win?.level = pinned ? .floating : .normal
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -407,6 +418,12 @@ struct MainView: View {
                 Image(systemName: model.connected ? "wifi" : "wifi.slash")
                 Text(model.statusText).font(.caption).lineLimit(1)
                 Spacer()
+                Button(action: { togglePin() }) {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                        .rotationEffect(.degrees(45))
+                }
+                .buttonStyle(.borderless)
+                .help(model.l10n.tr(pinned ? .pinOn : .pinOff))
                 Menu {
                     ForEach(Lang.allCases, id: \.self) { l in
                         Button {
