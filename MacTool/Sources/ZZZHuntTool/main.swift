@@ -19,6 +19,22 @@ struct Candidate: Identifiable, Equatable {
     var id: Int { index }
 }
 
+// MARK: - 排序字段（表头点击切换升 / 降序）
+enum SortKey {
+    case idx     // 冻结编号
+    case count   // indexCount
+}
+
+// MARK: - 列宽（表头与数据行共用，保证对齐）
+enum Grid {
+    static let check: CGFloat = 16
+    static let idx: CGFloat = 36
+    static let label: CGFloat = 96
+    static let hits: CGFloat = 52
+    static let len: CGFloat = 84
+    static let gap: CGFloat = 6
+}
+
 // MARK: - 导出记录
 struct ExportItem: Codable {
     let indexCount: UInt64
@@ -59,6 +75,19 @@ final class HuntModel: ObservableObject {
     // 意见4：选择模式
     @Published var selecting = false
     @Published var checked: Set<Int> = []
+
+    // 本轮意见2：表头排序，默认 idx 升序
+    @Published var sortKey: SortKey = .idx
+    @Published var sortAsc = true
+
+    var sortedCandidates: [Candidate] {
+        candidates.sorted { a, b in
+            switch sortKey {
+            case .idx:   return sortAsc ? a.index < b.index : a.index > b.index
+            case .count: return sortAsc ? a.count < b.count : a.count > b.count
+            }
+        }
+    }
 
     private var timer: Timer? = nil
 
@@ -136,10 +165,26 @@ final class HuntModel: ObservableObject {
     }
 
     // 意见6：点击即本地选中，异步发命令
+    // 本轮意见3：再次点击已选中项 → 取消，发 off（不动 SKIP 总门控）
     func clickSelect(_ c: Candidate) {
-        selected = c.count
         optimisticUntil = Date().addingTimeInterval(2.0)
-        send("sel:\(c.index)")
+        if selected == c.count {
+            selected = 0
+            send("off")
+        } else {
+            selected = c.count
+            send("sel:\(c.index)")
+        }
+    }
+
+    // 本轮意见2：表头点击排序；同列再点翻转方向
+    func tapSort(_ key: SortKey) {
+        if sortKey == key {
+            sortAsc.toggle()
+        } else {
+            sortKey = key
+            sortAsc = true
+        }
     }
 
     func toggleGate() {
@@ -239,12 +284,15 @@ struct MainView: View {
             if model.candidates.isEmpty {
                 Text("候选表为空 · 先 rescan").foregroundColor(.secondary).font(.caption)
             } else {
+                // 本轮意见2：表头（idx / indexCount 可点击排序）
+                HeaderRow()
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(model.candidates) { c in
+                        ForEach(model.sortedCandidates) { c in
                             CandidateRow(c: c)
                         }
                     }
+                    .frame(maxWidth: .infinity)
                 }
                 .frame(height: 320)
             }
@@ -265,48 +313,89 @@ struct MainView: View {
     }
 }
 
+// MARK: - 表头（本轮意见2；列宽与 CandidateRow 对齐）
+struct HeaderRow: View {
+    @EnvironmentObject var model: HuntModel
+
+    private func indicator(_ key: SortKey) -> String {
+        guard model.sortKey == key else { return "" }
+        return model.sortAsc ? " ▲" : " ▼"
+    }
+
+    var body: some View {
+        HStack(spacing: Grid.gap) {
+            if model.selecting { Spacer().frame(width: Grid.check) }
+            Button { model.tapSort(.idx) } label: {
+                Text("idx\(indicator(.idx))")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundColor(model.sortKey == .idx ? .accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            .frame(width: Grid.idx, alignment: .trailing)
+            Text("分类")
+                .font(.caption2).foregroundColor(.secondary)
+                .frame(width: Grid.label, alignment: .leading)
+            Button { model.tapSort(.count) } label: {
+                Text("indexCount\(indicator(.count))")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundColor(model.sortKey == .count ? .accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("hits")
+                .font(.caption2).foregroundColor(.secondary)
+                .frame(width: Grid.hits, alignment: .trailing)
+            Text("len")
+                .font(.caption2).foregroundColor(.secondary)
+                .frame(width: Grid.len, alignment: .trailing)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
 // MARK: - 单行（意见2 固定列宽；意见5 行高 36；意见6 乐观点击）
+// 本轮意见1：加宽 idx / indexCount，行宽撑满与 Divider 齐平；去掉行内 "idx " 前缀
 struct CandidateRow: View {
     @EnvironmentObject var model: HuntModel
     let c: Candidate
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Grid.gap) {
             if model.selecting {
                 Image(systemName: model.checked.contains(c.index) ? "checkmark.square.fill" : "square")
                     .foregroundColor(.accentColor)
-                    .frame(width: 16)
+                    .frame(width: Grid.check)
                     .onTapGesture {
                         if model.checked.contains(c.index) { model.checked.remove(c.index) }
                         else { model.checked.insert(c.index) }
                     }
             }
             Text("\(c.index)")
-                .frame(width: 22, alignment: .trailing)
-                .font(.system(.caption, design: .monospaced))
+                .frame(width: Grid.idx, alignment: .trailing)
+                .font(.system(.caption2, design: .monospaced))
             TextField("未分类", text: Binding(
                 get: { model.labels[c.count] ?? "" },
                 set: { model.setLabel($0, for: c.count) }
             ))
             .textFieldStyle(.roundedBorder)
-            .frame(width: 100)
+            .frame(width: Grid.label)
             .font(.caption)
-            Text("idx \(c.count)")
-                .frame(width: 70, alignment: .leading)
+            Text("\(c.count)")
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .font(.system(.caption2, design: .monospaced))
+                .lineLimit(1)
                 .foregroundColor(.secondary)
             Text("\(c.hits)")
-                .frame(width: 50, alignment: .trailing)
+                .frame(width: Grid.hits, alignment: .trailing)
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundColor(.secondary)
-            if c.ibLen > 0 {
-                Text("len \(c.ibLen)")
-                    .frame(width: 80, alignment: .trailing)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(.secondary)
-            }
+            Text(c.ibLen > 0 ? "\(c.ibLen)" : "—")
+                .frame(width: Grid.len, alignment: .trailing)
+                .font(.system(.caption2, design: .monospaced))
+                .foregroundColor(.secondary)
         }
         .frame(height: 36)
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { model.clickSelect(c) }
         .background(
