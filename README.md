@@ -7,8 +7,8 @@
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | Phase 0 | 验证「跳过 ObjC draw 方法能否让网格消失」 | ✅ 通过 |
-| Phase 1 | 可控打猎：候选池 + 冻结快照 + 文件控制通道 | ✅ 代码实现（探针 v7），待联调 |
-| Phase 2 | Mac 端伴侣工具（本仓库） | ✅ v0.1 编译通过，待联调 |
+| Phase 1 | 可控打猎：候选池 + 冻结快照 + 文件控制通道 | ✅ 已联调通过（探针 v7→v8） |
+| Phase 2 | Mac 端伴侣工具（本仓库） | ✅ v0.3 窗口版，已运行 |
 | Phase 3 | 最小 buffer 替换 PoC | 未开始 |
 | Phase 4 | 配置化注入 + 可视化工具 | 未开始 |
 
@@ -36,18 +36,27 @@
 - 探针（dylib）常驻游戏进程，维护候选池与 skip 开关。
 - Mac 工具读写 `/tmp` 下的命令/日志文件，与探针解耦。
 - 命令文件：`/tmp/zzz_hunt_cmd`（`rescan`/`next`/`prev`/`sel:N`/`off`），由 Mac 工具写、探针每秒读一次并清空。
-- 状态文件：`/tmp/zzz_hunt_state`（`ENABLED`/`SELECTED`/`UPDATED`/`CAND`/`CANDCOUNT`），由探针每秒写出、Mac 工具每秒读取。
+- 状态文件：`/tmp/zzz_hunt_state`（`ENABLED`/`SELECTED`/`UPDATED`/`CANDCOUNT`/`CAND`；v8 起 CAND 附 hash_first/hash_last/ib_len），由探针每秒写出、Mac 工具每秒读取。
 - Skip 门控：`/tmp/zzz_hunt_skip`（首字节 `1` 启用，删除即 1 秒内恢复）。
-- 探针日志：`/tmp/metal_probe_res_v7.log`（直方图、内容 hash、命令响应）。
+- 探针日志：`/tmp/metal_probe_res_v8.log`（直方图、内容 hash、命令响应）。
 - 完整协议见 `PROTOCOL.md`。
 
 ## 目录结构
 
 ```
-ProbeRes/metal_probe_res.c      # 探针源码（v6，Phase 0 验证版）
-MacTool/                        # SwiftUI 菜单栏 App（Phase 2）
-README.md
+ProbeRes/metal_probe_res.c      # 探针源码（v8，hash-linked hunting）
+MacTool/                        # SwiftUI 窗口 App（v0.3，Phase 2）
+tools/hunt.sh                   # 命令行客户端（与 GUI 共用 /tmp 协议）
+dist/ZZZHuntTool.app            # 已签名可双击运行（.gitignore 已排除）
+backup-menubar/                 # 菜单栏版备份（不推送）
+README.md / PROTOCOL.md
 ```
+
+### GUI v0.3 功能
+
+- 候选表：固定列宽防换行、行高 36；点击即选中（乐观更新，无等待）；分类标签默认"未分类"，可手填并持久化。
+- 选择模式：点「选择」→ 全选/反选/勾选 → 「导出」写出选中元素 JSON（含 indexCount、hits、hash、字节长度、手填记录）。
+- 用普通 `WindowGroup`（macOS 27 上 MenuBarExtra 图标未渲染，已弃用）。
 
 ## 关键事实与口径
 

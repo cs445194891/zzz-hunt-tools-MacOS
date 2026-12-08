@@ -4,3 +4,6 @@
 *.dylib
 *.log
 SwiftUIApp/.build/
+dist/
+backup-menubar/
+*.bak

@@ -47,7 +47,10 @@
 //   K1 newBufferWithLength:options:              -> len = arg 2
 //   K2 drawIndexedPrimitives (5 variants)        -> indexCount = arg3, idxbuf = arg5
 //   K3 setVertexBuffer:offset:atIndex:           -> buffer = arg3
-// Log: /tmp/metal_probe_res_v7.log + <dylib_dir>/metal_probe_res_v7.log
+// v8 changes (from v7): bind index buffer content hash + byte length into each
+//   DRAW_IDX candidate. CAND lines now: "CAND n idx hits hash_first hash_last len"
+//   (hash = 16-hex FNV-1a over first/last 4KB of the index buffer at draw time).
+// Log: /tmp/metal_probe_res_v8.log + <dylib_dir>/metal_probe_res_v8.log
 
 #include <time.h>
 #include <dlfcn.h>
@@ -103,7 +106,7 @@ static void memlog(const char *fmt, ...) {
     va_end(ap);
     if (n > 0) g_pos = p + n;
 }
-static char g_logpath1[512] = "/tmp/metal_probe_res_v7.log";
+static char g_logpath1[512] = "/tmp/metal_probe_res_v8.log";
 static char g_logpath2[512] = "";
 static char g_dylibdir[512] = "";
 
@@ -115,7 +118,7 @@ static void compute_paths(void) {
     size_t d = (size_t)(s - info.dli_fname);
     if (d + 80 < sizeof(g_logpath2)) {
         memcpy(g_logpath2, info.dli_fname, d);
-        memcpy(g_logpath2 + d, "/metal_probe_res_v7.log", 23);
+        memcpy(g_logpath2 + d, "/metal_probe_res_v8.log", 23);
         g_logpath2[d + 22] = 0;
     }
     if (d + 8 < sizeof(g_dylibdir)) {
@@ -147,6 +150,9 @@ typedef struct {
     unsigned long size;
     long count;
     long last_seen;      // g_now_sec at last observation (v7, for rescan window)
+    unsigned long ib_hash;      // v8: FNV-1a first-window hash of bound index buffer
+    unsigned long ib_hash_last; // v8: FNV-1a last-window hash
+    unsigned long ib_len;       // v8: index buffer byte length
     unsigned char used;
 } hent;
 static hent g_ht[4][HSIZE];
@@ -244,6 +250,32 @@ static void record_content(int kind, void *buf) {
     }
 }
 
+// v8: associate the index buffer's content hash with the DRAW_IDX entry for
+// this indexCount. Called from the draw hook with (indexCount, indexBuffer).
+// Looks up the chent by pointer (no objc_msgSend, table already populated by
+// record_content), then writes hash/len into the matching g_ht[2] entry.
+static void link_ib_to_draw(unsigned long idx_count, void *ibuf) {
+    if (!ibuf || !idx_count) return;
+    unsigned long hh = hash64((unsigned long)(uintptr_t)ibuf) & (CHSIZE - 1);
+    for (unsigned long probe = 0; probe < CHSIZE; probe++) {
+        chent *c = &g_ch[(hh + probe) & (CHSIZE - 1)];
+        if (!c->used) break;
+        if (c->ptr != ibuf) continue;
+        unsigned long h = hash64(idx_count) & (HSIZE - 1);
+        for (unsigned long p = 0; p < HSIZE; p++) {
+            hent *e = &g_ht[2][(h + p) & (HSIZE - 1)];
+            if (!e->used) break;
+            if (e->size == idx_count) {
+                e->ib_hash = c->h_first;
+                e->ib_hash_last = c->h_last;
+                e->ib_len = c->len;
+                return;
+            }
+        }
+        return;
+    }
+}
+
 /* ---- Phase 1 control layer ---- */
 // Monotonic seconds, refreshed once/sec by the control thread. The draw hook
 // reads this volatile (no clock syscall on the hot path) when stamping last_seen.
@@ -255,7 +287,10 @@ static volatile unsigned long g_hunt_target = 0;  // current selected indexCount
 
 #define HUNT_WINDOW_SEC 2
 #define MAXCANDS 256
-typedef struct { unsigned long idx_count; long hits; } cand;
+typedef struct {
+    unsigned long idx_count; long hits;
+    unsigned long ib_hash; unsigned long ib_hash_last; unsigned long ib_len;
+} cand;
 static cand g_cands[MAXCANDS];
 static int g_ncands = 0;
 static volatile int g_cand_sel = 0;       // selected slot (0-based) in g_cands
@@ -275,6 +310,9 @@ static int do_rescan(void) {
         if (n < MAXCANDS) {
             tmp[n].idx_count = e->size;
             tmp[n].hits = e->count;
+            tmp[n].ib_hash = e->ib_hash;
+            tmp[n].ib_hash_last = e->ib_hash_last;
+            tmp[n].ib_len = e->ib_len;
             n++;
         }
     }
@@ -343,7 +381,9 @@ static void write_state(void) {
     fprintf(f, "UPDATED %s\n", ts);
     fprintf(f, "CANDCOUNT %d\n", g_ncands);
     for (int i = 0; i < g_ncands; i++)
-        fprintf(f, "CAND %d %lu %ld\n", i + 1, g_cands[i].idx_count, g_cands[i].hits);
+        fprintf(f, "CAND %d %lu %ld %016lx %016lx %lu\n", i + 1,
+                g_cands[i].idx_count, g_cands[i].hits,
+                g_cands[i].ib_hash, g_cands[i].ib_hash_last, g_cands[i].ib_len);
     fclose(f);
 }
 
@@ -399,6 +439,7 @@ static void *h2_##N(void *s, void *c, unsigned long a2, unsigned long a3, \
                     unsigned long a9, unsigned long a10) { \
     record_size(2, a3); \
     record_content(2, a5); \
+    link_ib_to_draw(a3, a5); \
     unsigned long tgt = g_hunt_target; \
     if (g_skip_enabled && tgt && a3 == tgt) { \
         __sync_fetch_and_add(&g_skip_candidates, 1); \
@@ -565,7 +606,7 @@ static void install_all_selectors(void) {
 
 static void *work(void *arg) {
     (void)arg;
-    memlog("=== metal_probe_res v7 (controlled hunt) pid=%d primary=%s secondary=%s dir=%s ===\n",
+    memlog("=== metal_probe_res v8 (hash-linked hunt) pid=%d primary=%s secondary=%s dir=%s ===\n",
            getpid(), g_logpath1, g_logpath2, g_dylibdir);
     memlog("HUNT cmd=%s state=%s gate=%s window=%ds (default OFF)\n",
            CMD_PATH, STATE_PATH, GATE_PATH, HUNT_WINDOW_SEC);

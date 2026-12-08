@@ -23,13 +23,20 @@ ENABLED 0|1
 SELECTED <indexCount>
 UPDATED <HH:MM:SS>
 CANDCOUNT <n>
-CAND <编号> <indexCount> <最近命中数>
+CAND <编号> <indexCount> <最近命中数> <hash_first> <hash_last> <ib_len_bytes>
 CAND ...
 ```
 
 - `ENABLED`：skip 总门控状态（1 = 当前会跳过目标 draw）。
 - `SELECTED`：当前目标的 indexCount；0 = 无目标。
 - `CAND`：冻结候选表，`编号` 从 1 起，`最近命中数` 是 rescan 时的累计 count。
+- **v8 扩展字段**（探针 v8+、GUI v0.3+）：`hash_first` / `hash_last` 是 16 位十六进制 FNV-1a（对 indexBuffer 的前 4KB / 后 4KB 计算），`ib_len_bytes` 是索引 buffer 字节长度。旧版探针只有前 3 字段，GUI 与 CLI 均向后兼容（hash 显示 `—`、len 显示 0）。
+
+### hash 的来源与用途
+
+draw hook 在每次绘制时把 `indexBuffer`（`drawIndexedPrimitives:` 第 5 参数 a5）的内容 hash 与 `indexCount`（a3）绑定：先由 `record_content` 按 buffer 指针算 FNV-1a 存入内容表，`link_ib_to_draw` 再把 hash/len 写入对应 DRAW_IDX 条目，`rescan` 时随候选一起冻结。
+
+用途：导出给 PC mod 转换脚本做资源比对。注意这是 **iOS 侧自有的内容指纹**，与 3DMigoto 的 descriptor hash 算法不同，不能跨端直接比对——它的价值是稳定标识"同一个 iOS 资源"。
 
 ## 3. `/tmp/zzz_hunt_skip`（工具 → 探针，总门控）
 
@@ -51,3 +58,33 @@ CAND ...
 - indexCount 单点定位：不同资源若 indexCount 相同会撞车（Phase 3 需引入 IB/VB hash 联合定位）。
 - 仅 IB/VB：未 hook shader 状态，无法枚举 VS/PS。
 - 跳过多 draw 合成的部件：阴影/反射/描边各有独立 draw，跳过单个可能无可见变化。
+
+## 命令行客户端 `tools/hunt.sh`
+
+与 GUI 共用同一套 `/tmp` 协议，供脚本化操作与 PC mod 转换脚本比对使用。无需 GUI、无需编译。
+
+```bash
+./tools/hunt.sh status                 # 状态摘要
+./tools/hunt.sh rescan                 # 重扫候选
+./tools/hunt.sh list                   # 候选表（含 hash / len）
+./tools/hunt.sh sel 252                # 按编号选中
+./tools/hunt.sh select-idx 62316       # 按 indexCount 选中
+./tools/hunt.sh gate on|off            # SKIP 总门控
+./tools/hunt.sh export /tmp/out.json   # 导出当前选中项为 JSON（含 hash/len）
+./tools/hunt.sh raw                    # 原样输出状态文件
+```
+
+导出的 JSON 结构：
+
+```json
+{
+  "indexCount": 62316,
+  "hits": 43730,
+  "ibHashFirst": "a1b2...",
+  "ibHashLast": "c3d4...",
+  "ibLen": 124632,
+  "label": "手填记录"
+}
+```
+
+`label` 字段在 GUI 中手填后导出会带上；CLI 单独导出时为空（CLI 不读写 labels.json）。GUI 的手填标签持久化在 `~/Library/Application Support/ZZZHuntTool/labels.json`。
