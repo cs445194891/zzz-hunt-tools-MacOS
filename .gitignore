@@ -7,3 +7,5 @@ SwiftUIApp/.build/
 dist/
 backup-menubar/
 *.bak
+# 完整交接文档含敏感细节（区服门禁/现网路径/hash 等），不随仓库公开；本地工作区保留副本
+zzzhunttoolhandoff.md

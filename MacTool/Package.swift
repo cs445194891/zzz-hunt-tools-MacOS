@@ -5,6 +5,9 @@ let package = Package(
     name: "ZZZHuntTool",
     platforms: [.macOS(.v13)],
     targets: [
-        .executableTarget(name: "ZZZHuntTool")
+        .executableTarget(
+            name: "ZZZHuntTool",
+            resources: [.copy("Resources")]
+        )
     ]
 )

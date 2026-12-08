@@ -10,7 +10,7 @@ enum Proto {
 
 // MARK: - 候选条目（v0.5：v9 探针带顶点数；len 仅导出保留）
 struct Candidate: Identifiable, Equatable {
-    let index: Int          // 冻结列表编号（行号，不参与排序）
+    let index: Int          // 探针冻结槽位编号（供 sel:N 使用，不显示为行号）
     let count: UInt64       // indexCount（资源拓扑指纹）
     let hits: Int           // 最近 2 秒命中次数
     let ibHash: String      // FNV-1a first-window，16-hex
@@ -20,10 +20,10 @@ struct Candidate: Identifiable, Equatable {
     var id: Int { index }
 }
 
-// MARK: - 排序字段（表头点击切换升 / 降序；idx 行号不参与）
+// MARK: - 排序字段（表头点击切换升 / 降序；行号列不参与）
 enum SortKey {
     case count   // indexCount
-    case hits    // 命中次数
+    case hits    // 命中数
     case vcount  // 顶点数
 }
 
@@ -38,7 +38,7 @@ enum Grid {
     static let gap: CGFloat = 6
 }
 
-// MARK: - 导出记录
+// MARK: - 导出记录（字段名与内容不参与语言切换）
 struct ExportItem: Codable {
     let indexCount: UInt64
     let hits: Int
@@ -54,6 +54,87 @@ struct ExportDoc: Codable {
     let items: [ExportItem]
 }
 
+// MARK: - 三语支持
+enum Lang: String, CaseIterable {
+    case en = "en"
+    case zhCN = "zhCN"
+    case zhTW = "zhTW"
+
+    // 菜单与按钮文案三语恒定，不随当前语言变化
+    var menuTitle: String {
+        switch self {
+        case .en:    return "EN"
+        case .zhCN:  return "简体"
+        case .zhTW:  return "繁體"
+        }
+    }
+}
+
+struct L10n {
+    enum Key: String {
+        case waiting, noFile, offline, online
+        case rescan, next, prev, off
+        case select, done, selectAll, invert, exportN, selectedN
+        case noCandidates
+        case row, label, indexCount, hits, vcount
+        case unlabeled
+        case skipOn, skipOff
+        case paths
+        case exportTitle
+    }
+
+    let lang: Lang
+
+    func tr(_ key: Key, _ args: CVarArg...) -> String {
+        let s = Self.table[key]?[lang] ?? key.rawValue
+        return args.isEmpty ? s : String(format: s, arguments: args)
+    }
+
+    private static let table: [Key: [Lang: String]] = [
+        .waiting:      [.en: "Waiting for probe",
+                        .zhCN: "等待探针状态",
+                        .zhTW: "等待探針狀態"],
+        .noFile:       [.en: "v9 probe not detected (state file missing)",
+                        .zhCN: "未检测到 v9 探针（状态文件不存在）",
+                        .zhTW: "未偵測到 v9 探針（狀態檔不存在）"],
+        .offline:      [.en: "Probe offline (state file stale by %ds)",
+                        .zhCN: "探针已离线（状态文件 %ds 未更新）",
+                        .zhTW: "探針已離線（狀態檔 %ds 未更新）"],
+        .online:       [.en: "Connected · %d candidates · %@",
+                        .zhCN: "已连接 · %d 个候选 · %@",
+                        .zhTW: "已連線 · %d 個候選 · %@"],
+        .rescan:       [.en: "Rescan",   .zhCN: "重新扫描", .zhTW: "重新掃描"],
+        .next:         [.en: "Next",     .zhCN: "下一项",   .zhTW: "下一項"],
+        .prev:         [.en: "Prev",     .zhCN: "上一项",   .zhTW: "上一項"],
+        .off:          [.en: "Off",      .zhCN: "取消",     .zhTW: "取消"],
+        .select:       [.en: "Select",   .zhCN: "选择",     .zhTW: "選擇"],
+        .done:         [.en: "Done",     .zhCN: "退出选择", .zhTW: "結束選擇"],
+        .selectAll:    [.en: "Select All", .zhCN: "全选",   .zhTW: "全選"],
+        .invert:       [.en: "Invert",   .zhCN: "反选",     .zhTW: "反選"],
+        .exportN:      [.en: "Export (%d)", .zhCN: "导出 (%d)", .zhTW: "匯出 (%d)"],
+        .selectedN:    [.en: "%d selected", .zhCN: "已选 %d",  .zhTW: "已選 %d"],
+        .noCandidates: [.en: "No candidates · run Rescan first",
+                        .zhCN: "候选表为空 · 请先重新扫描",
+                        .zhTW: "候選表為空 · 請先重新掃描"],
+        .row:          [.en: "Row",         .zhCN: "行号",     .zhTW: "行號"],
+        .label:        [.en: "Label",       .zhCN: "标签",     .zhTW: "標籤"],
+        .indexCount:   [.en: "Index Count", .zhCN: "索引数",   .zhTW: "索引數"],
+        .hits:         [.en: "Hits",        .zhCN: "命中数",   .zhTW: "命中數"],
+        .vcount:       [.en: "Vertices",    .zhCN: "顶点数",   .zhTW: "頂點數"],
+        .unlabeled:    [.en: "Unlabeled",   .zhCN: "未备注",   .zhTW: "未備註"],
+        .skipOn:       [.en: "SKIP on · click to disable",
+                        .zhCN: "SKIP 开启中 · 点击关闭",
+                        .zhTW: "SKIP 開啟中 · 點擊關閉"],
+        .skipOff:      [.en: "SKIP off · click to enable",
+                        .zhCN: "SKIP 关闭 · 点击开启",
+                        .zhTW: "SKIP 關閉 · 點擊開啟"],
+        .paths:        [.en: "Cmd → /tmp/zzz_hunt_cmd · State → /tmp/zzz_hunt_state · Gate → /tmp/zzz_hunt_skip",
+                        .zhCN: "命令 → /tmp/zzz_hunt_cmd · 状态 → /tmp/zzz_hunt_state · 门控 → /tmp/zzz_hunt_skip",
+                        .zhTW: "指令 → /tmp/zzz_hunt_cmd · 狀態 → /tmp/zzz_hunt_state · 門控 → /tmp/zzz_hunt_skip"],
+        .exportTitle:  [.en: "Export Selected", .zhCN: "导出选中元素", .zhTW: "匯出選取項目"],
+    ]
+}
+
 // MARK: - 状态模型
 @MainActor
 final class HuntModel: ObservableObject {
@@ -61,10 +142,41 @@ final class HuntModel: ObservableObject {
     @Published var selected: UInt64 = 0
     @Published var enabled = false
     @Published var updated = ""
-    @Published var status = "等待探针状态"
     @Published var connected = false
+    @Published var statusKind: StatusKind = .waiting
 
-    // 手填标签，默认"未备注"，持久化到 Application Support
+    enum StatusKind {
+        case waiting
+        case noFile
+        case offline(Int)
+        case online(Int)
+    }
+
+    // 首次启动默认英文，之后从 UserDefaults 恢复用户选择
+    @Published var lang: Lang = {
+        let key = "ZZZHuntTool.lang"
+        if let s = UserDefaults.standard.string(forKey: key), let l = Lang(rawValue: s) { return l }
+        return .en
+    }()
+
+    var l10n: L10n { L10n(lang: lang) }
+
+    func setLang(_ l: Lang) {
+        lang = l
+        UserDefaults.standard.set(l.rawValue, forKey: "ZZZHuntTool.lang")
+        refresh()
+    }
+
+    var statusText: String {
+        switch statusKind {
+        case .waiting:          return l10n.tr(.waiting)
+        case .noFile:           return l10n.tr(.noFile)
+        case .offline(let age): return l10n.tr(.offline, age)
+        case .online(let n):    return l10n.tr(.online, n, updated)
+        }
+    }
+
+    // 手填标签，持久化到 Application Support；空值显示为当前语言的「未备注」
     @Published var labels: [UInt64: String] = [:]
     private var labelsURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -73,14 +185,13 @@ final class HuntModel: ObservableObject {
         return dir.appendingPathComponent("labels.json")
     }
 
-    // 意见6：乐观点击——点击后 2 秒内不回读 SELECTED，避免闪回
+    // 乐观点击：点击后 2 秒内不回读 SELECTED，避免闪回
     private var optimisticUntil = Date.distantPast
 
-    // 意见4：选择模式
     @Published var selecting = false
     @Published var checked: Set<Int> = []
 
-    // 排序：默认 hits 降序（意见3）。行号列不参与排序。
+    // 默认 hits 降序。行号列不参与排序。
     @Published var sortKey: SortKey = .hits
     @Published var sortAsc = false
 
@@ -119,7 +230,7 @@ final class HuntModel: ObservableObject {
     }
     func label(for c: UInt64) -> String {
         let t = labels[c]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return t.isEmpty ? "未备注" : t
+        return t.isEmpty ? l10n.tr(.unlabeled) : t
     }
     func setLabel(_ text: String, for c: UInt64) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -128,8 +239,7 @@ final class HuntModel: ObservableObject {
     }
 
     // MARK: 状态刷新
-    // 意见5：按状态文件修改时间判活——探针每秒重写；超过 5 秒未更新即视为未连接，
-    // 解决游戏关闭后残留文件仍显示"已连接"的误判。
+    // 按状态文件修改时间判活：探针每秒重写；超过 5 秒未更新即视为离线。
     private func stateAgeSeconds() -> TimeInterval? {
         let fm = FileManager.default
         guard let attrs = try? fm.attributesOfItem(atPath: Proto.statePath),
@@ -140,13 +250,13 @@ final class HuntModel: ObservableObject {
     func refresh() {
         guard let text = try? String(contentsOfFile: Proto.statePath, encoding: .utf8) else {
             connected = false
-            status = "未检测到 v9 探针（状态文件不存在）"
+            statusKind = .noFile
             return
         }
         let age = stateAgeSeconds() ?? .infinity
         guard age <= 5 else {
             connected = false
-            status = "探针已离线（状态文件 \(Int(age))s 未更新）"
+            statusKind = .offline(Int(age))
             candidates = []
             return
         }
@@ -166,7 +276,6 @@ final class HuntModel: ObservableObject {
             case "CAND":
                 guard p.count >= 4, let idx = Int(p[1]), let cnt = UInt64(p[2]),
                       let hits = Int(p[3]) else { continue }
-                // v9 扩展字段（向后兼容旧 4 字段格式）
                 let hf = p.count >= 5 ? String(p[4]) : "—"
                 let hl = p.count >= 6 ? String(p[5]) : "—"
                 let ln = p.count >= 7 ? (UInt64(p[6]) ?? 0) : 0
@@ -177,17 +286,15 @@ final class HuntModel: ObservableObject {
             }
         }
         candidates = cs
-        // 意见6：乐观窗口内忽略状态回读的 SELECTED
         if let s = readSelected, Date() > optimisticUntil { selected = s }
-        status = "已连接 · \(cs.count) 个候选 · \(updated)"
+        statusKind = .online(cs.count)
     }
 
     func send(_ cmd: String) {
         try? cmd.write(toFile: Proto.cmdPath, atomically: true, encoding: .utf8)
     }
 
-    // 意见6：点击即本地选中，异步发命令
-    // 本轮意见3：再次点击已选中项 → 取消，发 off（不动 SKIP 总门控）
+    // 再次点击已选中项 → 取消，发 off（不动 SKIP 总门控）
     func clickSelect(_ c: Candidate) {
         optimisticUntil = Date().addingTimeInterval(2.0)
         if selected == c.count {
@@ -199,7 +306,7 @@ final class HuntModel: ObservableObject {
         }
     }
 
-    // 本轮意见2：表头点击排序；同列再点翻转方向
+    // 表头点击排序；同列再点翻转方向
     func tapSort(_ key: SortKey) {
         if sortKey == key {
             sortAsc.toggle()
@@ -219,7 +326,7 @@ final class HuntModel: ObservableObject {
         refresh()
     }
 
-    // MARK: 意见4：选择模式与导出
+    // MARK: 选择模式与导出
     func toggleSelecting() {
         selecting.toggle()
         if !selecting { checked.removeAll() }
@@ -243,7 +350,7 @@ final class HuntModel: ObservableObject {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "zzz_hunt_export.json"
         panel.allowedContentTypes = [.json]
-        panel.title = "导出选中元素"
+        panel.title = l10n.tr(.exportTitle)
         panel.begin { resp in
             if resp == .OK, let url = panel.url {
                 try? data.write(to: url)
@@ -263,11 +370,30 @@ extension JSONEncoder {
 struct ZZZHuntToolApp: App {
     @StateObject private var model = HuntModel()
 
+    // 按当前语言打开 bundle 内的对应 README（app 名称与菜单项恒定英文）
+    private func openReadme() {
+        let name: String
+        switch model.lang {
+        case .en:   name = "README"
+        case .zhCN: name = "README.zh-CN"
+        case .zhTW: name = "README.zh-TW"
+        }
+        let url = Bundle.main.url(forResource: name, withExtension: "md")
+            ?? Bundle.main.url(forResource: name, withExtension: "md", subdirectory: "Resources")
+        guard let url = url else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     var body: some Scene {
         WindowGroup {
             MainView().environmentObject(model)
         }
         .windowStyle(.automatic)
+        .commands {
+            CommandGroup(replacing: .help) {
+                Button("README") { openReadme() }
+            }
+        }
     }
 }
 
@@ -278,40 +404,64 @@ struct MainView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: model.connected ? "wifi" : "wifi.slash")
-                Text(model.status).font(.caption).lineLimit(1)
+                Text(model.statusText).font(.caption).lineLimit(1)
+                Spacer()
+                Menu {
+                    ForEach(Lang.allCases, id: \.self) { l in
+                        Button {
+                            model.setLang(l)
+                        } label: {
+                            if l == model.lang {
+                                Label(l.menuTitle, systemImage: "checkmark")
+                            } else {
+                                Text(l.menuTitle)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "globe")
+                        Text(model.lang.menuTitle)
+                    }
+                    .font(.caption2)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
             }
             Divider()
             HStack(spacing: 6) {
-                Button("rescan") { model.send("rescan") }
-                Button("next")   { model.send("next") }
-                Button("prev")   { model.send("prev") }
-                Button("off")    { model.send("off") }
+                Button(model.l10n.tr(.rescan)) { model.send("rescan") }
+                Button(model.l10n.tr(.next))   { model.send("next") }
+                Button(model.l10n.tr(.prev))   { model.send("prev") }
+                Button(model.l10n.tr(.off))    { model.send("off") }
             }
             Divider()
-            // 意见4：选择模式
             HStack(spacing: 6) {
                 Button(action: { model.toggleSelecting() }) {
-                    Label(model.selecting ? "退出选择" : "选择", systemImage: model.selecting ? "checkmark.circle.fill" : "square")
+                    Label(model.selecting ? model.l10n.tr(.done) : model.l10n.tr(.select),
+                          systemImage: model.selecting ? "checkmark.circle.fill" : "square")
                 }
                 if model.selecting {
-                    Button("全选") { model.selectAll() }
-                    Button("反选") { model.invertSelection() }
-                    Button("导出 (\(model.checked.count))") { model.exportSelected() }
+                    Button(model.l10n.tr(.selectAll)) { model.selectAll() }
+                    Button(model.l10n.tr(.invert)) { model.invertSelection() }
+                    Button(model.l10n.tr(.exportN, model.checked.count)) { model.exportSelected() }
                         .disabled(model.checked.isEmpty)
                 }
                 Spacer()
-                Text("已选 \(model.checked.count)").font(.caption2).foregroundColor(.secondary)
+                Text(model.l10n.tr(.selectedN, model.checked.count))
+                    .font(.caption2).foregroundColor(.secondary)
             }
             Divider()
             if model.candidates.isEmpty {
-                Text("候选表为空 · 先 rescan").foregroundColor(.secondary).font(.caption)
+                Text(model.l10n.tr(.noCandidates))
+                    .foregroundColor(.secondary).font(.caption)
             } else {
-                // 本轮意见2：表头（idx / indexCount 可点击排序）
                 HeaderRow()
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(model.sortedCandidates) { c in
-                            CandidateRow(c: c)
+                        // 行号按当前排序位置重新编号；底层 c.index 保留供 sel:N 使用
+                        ForEach(Array(model.sortedCandidates.enumerated()), id: \.element.index) { position, c in
+                            CandidateRow(c: c, row: position + 1)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -322,12 +472,12 @@ struct MainView: View {
             Button(action: { model.toggleGate() }) {
                 HStack {
                     Image(systemName: model.enabled ? "bolt.fill" : "bolt")
-                    Text(model.enabled ? "SKIP 开启中 · 点击关闭" : "SKIP 关闭 · 点击开启")
+                    Text(model.enabled ? model.l10n.tr(.skipOn) : model.l10n.tr(.skipOff))
                 }
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            Text("命令 → /tmp/zzz_hunt_cmd · 状态 → /tmp/zzz_hunt_state · 门控 → /tmp/zzz_hunt_skip")
+            Text(model.l10n.tr(.paths))
                 .font(.caption2).foregroundColor(.secondary)
         }
         .padding(12)
@@ -335,7 +485,7 @@ struct MainView: View {
     }
 }
 
-// MARK: - 表头（列名居中；行号列不排序；count/hits/顶点可排序）
+// MARK: - 表头（列名居中；行号列不排序；其余三列可排序）
 struct HeaderRow: View {
     @EnvironmentObject var model: HuntModel
 
@@ -347,28 +497,28 @@ struct HeaderRow: View {
     var body: some View {
         HStack(spacing: Grid.gap) {
             if model.selecting { Spacer().frame(width: Grid.check) }
-            Text("行号")
+            Text(model.l10n.tr(.row))
                 .font(.caption2).foregroundColor(.secondary)
                 .frame(width: Grid.idx, alignment: .center)
-            Text("标签")
+            Text(model.l10n.tr(.label))
                 .font(.caption2).foregroundColor(.secondary)
                 .frame(width: Grid.label, alignment: .center)
             Button { model.tapSort(.count) } label: {
-                Text("indexCount\(indicator(.count))")
+                Text(model.l10n.tr(.indexCount) + indicator(.count))
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundColor(model.sortKey == .count ? .accentColor : .secondary)
             }
             .buttonStyle(.plain)
             .frame(width: Grid.count, alignment: .center)
             Button { model.tapSort(.hits) } label: {
-                Text("hits\(indicator(.hits))")
+                Text(model.l10n.tr(.hits) + indicator(.hits))
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundColor(model.sortKey == .hits ? .accentColor : .secondary)
             }
             .buttonStyle(.plain)
             .frame(width: Grid.hits, alignment: .center)
             Button { model.tapSort(.vcount) } label: {
-                Text("顶点\(indicator(.vcount))")
+                Text(model.l10n.tr(.vcount) + indicator(.vcount))
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundColor(model.sortKey == .vcount ? .accentColor : .secondary)
             }
@@ -380,10 +530,10 @@ struct HeaderRow: View {
 }
 
 // MARK: - 单行（固定列宽；行高 36；乐观点击）
-// v0.5：行号 / 标签 / indexCount / hits / 顶点；len 不在表格展示（导出保留）
 struct CandidateRow: View {
     @EnvironmentObject var model: HuntModel
     let c: Candidate
+    let row: Int
 
     var body: some View {
         HStack(spacing: Grid.gap) {
@@ -396,10 +546,10 @@ struct CandidateRow: View {
                         else { model.checked.insert(c.index) }
                     }
             }
-            Text("\(c.index)")
+            Text("\(row)")
                 .frame(width: Grid.idx, alignment: .center)
                 .font(.system(.caption2, design: .monospaced))
-            TextField("未备注", text: Binding(
+            TextField(model.l10n.tr(.unlabeled), text: Binding(
                 get: { model.labels[c.count] ?? "" },
                 set: { model.setLabel($0, for: c.count) }
             ))
