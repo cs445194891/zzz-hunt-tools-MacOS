@@ -1,0 +1,28 @@
+name: Sync public scope to NoFade site
+
+# Triggers a Cloudflare Pages rebuild of the nocharacterfade site whenever the
+# English PUBLIC-SCOPE block in README.md changes. The site fetches that block
+# at build time. The Deploy Hook URL is stored as a GitHub Actions secret so
+# it is not exposed in this public repository.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - README.md
+  workflow_dispatch:
+
+jobs:
+  trigger-site-rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call Cloudflare Pages deploy hook
+        env:
+          HOOK_URL: ${{ secrets.CF_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK_URL" ]; then
+            echo "CF_DEPLOY_HOOK_URL is not set" >&2
+            exit 1
+          fi
+          curl -fsS -X POST "$HOOK_URL"
