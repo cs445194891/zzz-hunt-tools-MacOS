@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
 A macOS companion app for resource hunting in *Zenless Zone Zero* on iOS / PlayCover. It brings the 3DMigoto "skip a draw call and see what disappears" workflow to Metal: a probe running inside the game publishes a candidate list, and this app lets you pick a candidate, toggle skipping, and export its parameters for later use with a PC mod conversion script.
 
 <!-- PUBLIC-SCOPE:START -->
-- Platform: macOS on Apple Silicon (M-series) Macs, running the iOS client of *Zenless Zone Zero* through PlayCover.
+- Platform: macOS on Apple Silicon (M-series) Macs, running the iOS client of Zenless Zone Zero through PlayCover.
 - What it does: lists draw-call candidates from the running scene, lets you suppress one candidate at a time to see which part of the character it draws, and exports the identifiers you find to a JSON file.
 - What it is for: locating the identifiers of character parts for local, non-competitive resource-study workflows. No game account data is read, written, or transmitted.
 - Not covered: changing game files, altering gameplay, gaining a competitive advantage, or use on official servers where third-party tools are prohibited. The tool is provided for private, single-player study only, and only where permitted by the game's terms of service.
